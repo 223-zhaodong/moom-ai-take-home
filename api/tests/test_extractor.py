@@ -18,6 +18,7 @@ def test_extraction_prompt_lists_the_right_fields():
     assert "employer" in prompt
 
 
-def test_extraction_prompt_for_unknown_type():
+def test_extraction_prompt_for_unknown_type_asks_only_for_a_summary():
     prompt = build_extraction_prompt("something_new", "content")
-    assert prompt is not None
+    requested = [line[len("  - "):] for line in prompt.splitlines() if line.startswith("  - ")]
+    assert requested == ["summary"]
