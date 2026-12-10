@@ -16,6 +16,7 @@ export default function App() {
   const [selected, setSelected] = useState<number | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [missing, setMissing] = useState<Missing | null>(null);
+  const [missingError, setMissingError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
@@ -26,8 +27,20 @@ export default function App() {
 
   useEffect(() => {
     if (selected === null) return;
-    getLoan(selected).then((l) => setDocs(l.documents)).catch(() => setDocs([]));
-    getMissing(selected).then(setMissing).catch(() => setMissing(null));
+    // Clear the previous file's report so it never shows under this one, and
+    // ignore responses that arrive after the selection has moved on.
+    let stale = false;
+    setMissing(null);
+    setMissingError(null);
+    getLoan(selected)
+      .then((l) => !stale && setDocs(l.documents))
+      .catch(() => !stale && setDocs([]));
+    getMissing(selected)
+      .then((m) => !stale && setMissing(m))
+      .catch(() => !stale && setMissingError("Couldn't load the missing-documents report."));
+    return () => {
+      stale = true;
+    };
   }, [selected]);
 
   async function runClassifier() {
@@ -81,7 +94,7 @@ export default function App() {
 
       <div className="grid">
         <LoanList loans={loans} selected={selected} onSelect={setSelected} />
-        <DocumentList docs={docs} missing={missing} />
+        <DocumentList docs={docs} missing={missing} missingError={missingError} />
       </div>
     </div>
   );

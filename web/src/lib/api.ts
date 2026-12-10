@@ -24,7 +24,12 @@ export type Missing = {
   loan_file_id: number;
   reference: string;
   product: string | null;
+  // cannot_evaluate means "we can't tell", not "nothing missing".
+  status: "complete" | "incomplete" | "cannot_evaluate";
+  reason: "no_product" | "no_checklist" | null;
   missing: string[];
+  // Above zero, the result is provisional: an unclassified doc may be the missing one.
+  unclassified_document_count: number;
 };
 
 async function get<T>(path: string): Promise<T> {
