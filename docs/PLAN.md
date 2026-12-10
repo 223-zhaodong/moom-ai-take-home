@@ -65,8 +65,13 @@ All work for this version happens on a long-lived `version-1` branch cut from `m
   - The boundary test fails on current code with `TypeError` and passes after the config fix.
   - The new pay stub and unknown-type tests fail against a function that returns a constant.
   - Full suite green.
-- **Branch.** `fix/test-01`, cut after `fix/api-01` is merged into `version-1`.
-- **Status.** Evaluated; not started.
+- **Branch.** `fix/test-01`, cut from `version-1` after API-01 was merged (f4a7641).
+- **Status.** Implemented and verified.
+  - Red: the 3 threshold tests failed. The boundary test raised `TypeError`, `'0.75'` was not a float, and a bad env value did not fail at import.
+  - The pay stub and unknown-type tests passed on current code, and failed against stubbed functions (a constant classifier, and a prompt that asks for every field).
+  - Green: the full suite passes with 32 tests.
+  - Beyond the plan, two tests were added: `test_confidence_threshold_is_a_number`, and `test_bad_confidence_threshold_fails_at_startup` (a subprocess with `CONFIDENCE_THRESHOLD=not-a-number`).
+  - Waiting to be merged into `version-1`.
 
 ### API-04: classification fails when the model wraps its JSON in a code fence
 
