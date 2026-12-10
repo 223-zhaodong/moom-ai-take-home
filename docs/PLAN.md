@@ -18,15 +18,26 @@ All work for this version happens on a long-lived `version-1` branch cut from `m
   - The document panel always states the result, including a load error. It clears the report when the selection changes and ignores late responses.
   - Rejected: `missing: null` (breaks list callers and can't give a reason) and a 4xx (the UI would show a request failure).
 - **How it is verified.**
-  - `api/tests/test_missing.py` covers six cases: no product, no checklist, incomplete, optional-only documents satisfied, a checklist with nothing required, and the unclassified count.
-  - On freshly seeded data:
+  - Unit tests, `api/tests/test_missing.py` (11 tests, no database), on `assess_missing`:
+    - no product; no checklist; incomplete; optional-only documents satisfied; a checklist with nothing required;
+    - the unclassified count: reported, kept when the file can't be evaluated, defaults to 0, and doesn't change the status;
+    - document types not on the checklist are ignored; duplicate documents count once; the forward checklist (where `pay_stub` is required) is used.
+  - Endpoint tests, `api/tests/test_missing_endpoint.py` (6 tests). They run the real route and SQL against the seeded database through `TestClient`, because the original bug was in the SQL and unit tests can't see it. They are skipped if the database can't be reached. On freshly seeded data:
     - loan 7 is `cannot_evaluate` / `no_product` with 1 unclassified;
-    - loan 1 is `incomplete`, missing `property_tax_bill` and `counseling_certificate`;
+    - loan 1 is `incomplete`, missing `property_tax_bill` and `counseling_certificate`, in checklist order;
     - loan 2 is `incomplete`, missing `photo_id` and `homeowners_insurance`, with 1 unclassified;
-    - loan 8 is `complete`.
+    - loan 8 is `complete`;
+    - an unknown loan is 404;
+    - every loan keeps `loan_file_id`, `reference`, `product` and a list `missing`.
+  - Test-first check: against the pre-fix route, the unit file fails to import, and 5 of the 6 endpoint tests fail (`KeyError: 'status'`). The 404 test passes, because the old route already returned 404.
+  - The endpoint tests depend on seed state: running the classifier changes `doc_type`, so re-seed before running them.
   - tsc adds no new errors. The page is checked by hand.
-- **Branch.** `fix/api-01`
-- **Status.** Implemented and verified: 19 tests pass, and the acceptance loans match after a re-seed. Waiting to be merged into `version-1`.
+- **Open product questions (not pinned by tests).**
+  - A file with every required type plus unclassified documents is `complete` with a count above zero. Should it have its own status?
+  - An empty-string product is `no_checklist`, not `no_product`.
+  - A product in a different case (`"Reverse"`) is `no_checklist`, because the lookup is case-sensitive.
+- **Branch.** `fix/API-01`
+- **Status.** Implemented and verified: the full suite passes with 30 tests. Waiting to be merged into `version-1`.
 
 ### TEST-01: the test suite is green and some of it is not testing anything
 
