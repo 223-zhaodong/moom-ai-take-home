@@ -60,7 +60,7 @@ All work for this version happens on a long-lived `version-1` branch cut from `m
     - the missing-report states (API-01): a wrong answer there tells a loan officer a file is ready;
     - the review threshold boundary: it decides what is accepted without a person;
     - W-2 is not classified as a pay stub: this already exists, keep it;
-    - model reply parsing: named here, but it lands with API-04, because it can only pass once that parser changes.
+    - model reply parsing: named here, but it lands with API-04 (now out of scope for this version), because it can only pass once that parser changes.
 - **How it is verified.**
   - The boundary test fails on current code with `TypeError` and passes after the config fix.
   - The new pay stub and unknown-type tests fail against a function that returns a constant.
@@ -73,113 +73,13 @@ All work for this version happens on a long-lived `version-1` branch cut from `m
   - Beyond the plan, two tests were added: `test_confidence_threshold_is_a_number`, and `test_bad_confidence_threshold_fails_at_startup` (a subprocess with `CONFIDENCE_THRESHOLD=not-a-number`).
   - Waiting to be merged into `version-1`.
 
-### API-04: classification fails when the model wraps its JSON in a code fence
-
-- **Problem.** On the live model path, a reply wrapped in a code fence, or with a sentence before the JSON, fails to parse. The document stays unclassified and `POST /documents/{id}/classify` returns 502. Extraction has the same problem, but it fails silently: it returns 200 with `{}`, which looks like "no fields found".
-- **Cause.**
-  - `api/app/services/classifier.py:88-94` runs `json.loads` on the whole reply.
-  - `api/app/services/extractor.py:28-40` has a second parser that returns `{}` on any failure.
-  - `api/tests/test_extractor.py:11-12` locks that silent failure in as correct.
-  - Reproduced in-process: a fenced reply makes `json.loads` raise `JSONDecodeError`, and the extractor parser returns `{}`.
-  - The difference between the two parsers does not look deliberate: they do the same job with opposite failure behaviour.
-- **Fix.**
-  - One shared `parse_model_json` in `api/app/utils/model_json.py`, also importable from `extractor`. It strips fences with or without a language tag, scans for the first JSON object with `json.JSONDecoder().raw_decode`, and raises `ValueError` if there is none.
-  - The classifier returns None on that error, as it does today, so the response is still 502. It also rejects a `doc_type` that is not in `DOC_TYPES` and a confidence outside 0-1.
-  - The extraction route returns 502 "extraction failed" instead of `{}`.
-  - The offline path is unchanged.
-  - Considered:
-    - stripping fences in the classifier only (smaller, but the two parsers stay inconsistent);
-    - forcing JSON output with tool use (sturdier, but it can't be verified without a key).
-- **How it is verified.** A parametrised test over realistic replies: bare JSON; a fence with and without a language tag; a preamble plus a fence; trailing explanation; no JSON; a top-level array; an empty string. The new cases fail against today's parser. The old garbage test is rewritten to expect `ValueError`, a deliberate behaviour change that the commit message will say. Full suite green. No API key is needed.
-- **Branch.** `fix/api-04`
-- **Status.** Investigated; not started.
-
-### API-03: the retry helper does not retry
-
-- **Problem.** `with_retry` is documented as 3 attempts with 1s/2s/4s waits. It actually makes one call, sleeps 1s, and re-raises. Nothing calls it.
-- **Cause.**
-  - `api/app/utils/retry.py:45`: `raise` is inside the `except` block, so line 47 can never run.
-  - Even with that moved, the loop would sleep after the last attempt too.
-  - Reproduced with `time.sleep` patched: a function that always fails is called once, the sleeps are `[1.0]`, and the first error is raised.
-  - `classifier.py:78-82` and `extractor.py:79-83` call the SDK directly. The SDK already retries transient errors (anthropic 0.40.0, default `max_retries` 2).
-- **Fix.**
-  - Rewrite the loop: re-raise on the last attempt, sleep only between attempts (1s, 2s for 3 attempts), and add `retry_on` so non-retryable errors are raised at once.
-  - Leave it unwired, and document that the SDK covers retries today. Wiring it in, with `max_retries=0` on the client and only transient SDK errors in `retry_on`, gives one testable policy but drops the SDK's `retry-after` handling; nested, the two would make up to 9 calls. Deleting it is the third option.
-- **How it is verified.** `api/tests/test_retry.py` with `time.sleep` patched to record calls:
-  - success after two failures: 3 calls, waits of 1s and 2s;
-  - every attempt fails: the last error is raised, after 3 calls and waits of 1s and 2s;
-  - first call succeeds: no sleep;
-  - a non-retryable error: raised after 1 call.
-
-  The first two fail on current code.
-- **Branch.** `fix/api-03`
-- **Status.** Investigated; not started. The wire-in decision is open.
-
-### DATA-02: the same document is on file more than once
-
-- **Problem.** LF-10031 (loan 11) has the same bank statement three times: docs 37, 38 and 39 (`upload.pdf`, `upload (1).pdf`, `upload (2).pdf`). LF-10021 (loan 1) has the same statement under two unrelated names six days apart: docs 2 and 5 (`scan_0002.pdf`, `first_meridian_july.pdf`).
-- **Cause.**
-  - Nothing deduplicates on upload or in storage. The `document` table has no content hash and no unique constraint (`db/01_schema.sql:16-25`).
-  - The missing report is not affected, because it uses `DISTINCT doc_type`. Duplicates do inflate document counts, review work and extracted fields.
-- **What counts as a duplicate (assumptions).**
-  - It must be the same loan file. The same content on two different files may be a misfiled upload or fraud; that goes to a person, never merged automatically.
-  - The extracted text must match exactly after trimming whitespace. LF-10025 docs 17 and 18 have the same employer, person and amounts but different pay dates (08/07 and 07/24): two real pay stubs. Fuzzy matching would merge them and lose a pay period.
-  - The seed has no binaries, so the hash is over text. A real system would also hash the file bytes, and would send near-duplicates (the same page scanned twice) to a person.
-- **Fix.**
-  - A pure function, `find_duplicate_groups`, groups `(id, content)` by sha256 of the trimmed text and returns only groups of two or more, oldest id first.
-  - `GET /loans/{id}/duplicates` returns the groups (ids and filenames).
-  - Flag only: no hiding, merging or refusing.
-    - Hiding hides evidence.
-    - Merging loses upload history, and must pick which copy's extractions to keep (on LF-10021 only doc 2 has any).
-    - Refusing the upload can block a legitimate resubmission.
-  - No schema change. Later: a content-hash column set at upload, and a warning at upload time.
-- **How it is verified.**
-  - Unit tests:
-    - three identical documents make one group;
-    - the same text under different filenames makes one group;
-    - pay stubs that differ only by date make no group;
-    - a single document makes no group.
-  - On seed data: loan 11 has one group of 3, loan 1 one group of 2, and loan 5 none.
-- **Branch.** `fix/data-02`
-- **Status.** Investigated; not started.
-
-### UI-03: the screen shows raw database values
-
-- **Problem.**
-  - Status shows `pending`, `Pending`, `PENDING`, `in_review`, `In Review`, `complete` and `Complete`, confirmed via `/loans`.
-  - Confidence shows both `0.94` and `88%`.
-  - A NULL product and a NULL status show red `unset` and `null` pills that look like errors.
-  - There are no loading states, and errors are printed as `String(e)`.
-- **Cause.**
-  - `web/src/components/LoanList.tsx:34-35` renders status and product as they come.
-  - `web/src/components/DocumentList.tsx:37,39` renders the unclassified pill in red and confidence as it comes.
-  - `web/src/styles.css:37`: `.pill.none` is red.
-  - `web/src/App.tsx:23-31,55`: no loading state, errors shown as `String(e)`, and a failed detail request shows as "Select a loan file.".
-  - The data comes from several writers; `db/02_seed.sql` explains the status drift, and `confidence` is a TEXT column.
-- **Fix.**
-  - `web/src/lib/format.ts`:
-    - `statusLabel` normalises case, spaces and underscores, then maps to a label. Unknown values show as they are; empty shows "No status".
-    - `confidenceLabel` turns "0.94" and "88%" into a percentage, and empty or unreadable values into "—".
-  - A neutral `.pill.muted` for "Not set", "No status" and "unclassified". These are to-do states, not errors.
-  - Per-request loading states, and readable per-request error messages; the raw error goes to the console.
-  - Considered: cleaning values up in the API (changes the contract and overlaps the data ticket) and fixing the data (the database is not to be changed).
-- **What the front end cannot fix, and what it needs.**
-  - An agreed status enum, a cleanup of the existing values, and validation on write.
-  - Confidence stored as a number. Only the writer knows whether `88%` means 0.88 and what an empty value means. The classifier still writes it with `str(...)` (`classifier.py:64`).
-  - A defined meaning for a NULL product (the same question as API-01's `no_product`).
-- **How it is verified.**
-  - The web side has no test runner, and tsc already fails on main (NOTES finding 13), so tsc can only show that nothing new broke.
-  - Check by eye:
-    - every status spelling;
-    - LF-10027 (no product);
-    - LF-10026 and LF-10029 (no status);
-    - `88%` and `95%` (LF-10022, LF-10030);
-    - the error messages with the api container stopped.
-- **Branch.** `fix/ui-03`, cut after `fix/api-01` is merged. Both change `DocumentList.tsx` and `App.tsx`.
-- **Status.** Investigated; not started.
-
 ## Out of scope for this version
+
+The full investigation for each of these is in this file's git history (3d1184c).
 
 | Ticket | Why not now | What I would do |
 | --- | --- | --- |
-| | | |
+| API-04: a fenced model reply fails to parse | Live path only, and the offline path is the default; can't be checked end to end without an API key. | One shared `parse_model_json` that strips fences and finds the first JSON object; classifier and extractor both use it; extraction failure becomes 502 instead of `{}` (`classifier.py:88-94`, `extractor.py:28-40`). |
+| API-03: the retry helper does not retry | Nothing calls it, and the SDK already retries (default `max_retries` 2). Whether to wire it in is still open. | Fix the loop (`retry.py:45` re-raises on the first failure), add `retry_on`, and test with `time.sleep` patched. Then decide: wire in, or delete. |
+| DATA-02: the same document is on file more than once | Doesn't affect the missing report (`DISTINCT doc_type`). Needs a product call on what counts as a duplicate. | Flag only: group by sha256 of the trimmed text within one loan, plus `GET /loans/{id}/duplicates`. No merging or hiding. A content-hash column later. |
+| UI-03: the screen shows raw database values | Mostly cosmetic. Depends on decisions outside the UI (a status enum, confidence as a number), and the web typecheck is already red (NOTES 13). | `format.ts` with `statusLabel` and `confidenceLabel`, a neutral pill for unset values, and loading and error states. Fix the data at the source in a data ticket. |
