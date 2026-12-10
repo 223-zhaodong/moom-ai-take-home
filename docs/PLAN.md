@@ -37,7 +37,7 @@ All work for this version happens on a long-lived `version-1` branch cut from `m
   - An empty-string product is `no_checklist`, not `no_product`.
   - A product in a different case (`"Reverse"`) is `no_checklist`, because the lookup is case-sensitive.
 - **Branch.** `fix/API-01`
-- **Status.** Implemented and verified: the full suite passes with 30 tests. Waiting to be merged into `version-1`.
+- **Status.** Merged into `version-1` in [PR #1](https://github.com/223-zhaodong/moom-ai-take-home/pull/1) (f4a7641). The full suite passed with 30 tests.
 
 ### TEST-01: the test suite is green and some of it is not testing anything
 
@@ -71,7 +71,7 @@ All work for this version happens on a long-lived `version-1` branch cut from `m
   - The pay stub and unknown-type tests passed on current code, and failed against stubbed functions (a constant classifier, and a prompt that asks for every field).
   - Green: the full suite passes with 32 tests.
   - Beyond the plan, two tests were added: `test_confidence_threshold_is_a_number`, and `test_bad_confidence_threshold_fails_at_startup` (a subprocess with `CONFIDENCE_THRESHOLD=not-a-number`).
-  - Waiting to be merged into `version-1`.
+  - Merged into `version-1` in [PR #2](https://github.com/223-zhaodong/moom-ai-take-home/pull/2) (3d1184c).
 
 ## Out of scope for this version
 
